@@ -340,7 +340,7 @@ window.approveInlineTicket = async function(btnEl, payload) {
     statusEl.textContent = "";
   }
   try {
-    const resp = await fetch("/api/tickets/approve", {
+    const resp = await fetch(API_BASE_URL + "/api/tickets/approve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -380,42 +380,43 @@ window.openTicketWindow = async function(ticketId, approvalOut, requestPayload) 
   let tObj = (approvalOut && typeof approvalOut.ticket === "object" && approvalOut.ticket) ? approvalOut.ticket : {};
   try {
     const res = await fetch(API_BASE_URL + "/api/tickets");
-    if (res.ok) { const d = await res.json(); const rows = Array.isArray(d) ? d : (Array.isArray(d.tickets) ? d.tickets : []); const m = rows.find((x) => x && (x.ticket_id === ticketId || x.id === ticketId)); if (m) tObj = { ...tObj, ...m }; }
-  } catch (_) {}
-  const m = { ticket_id: tObj.ticket_id || ticketId, order_id: tObj.order_id || approvalOut?.order_id || requestPayload?.order_id || "N/A", customer_email: tObj.customer_email || requestPayload?.customer_email || "N/A", approved_by_user: tObj.approved_by_user || requestPayload?.approved_by_user || "N/A", status: tObj.status || approvalOut?.status || "OPEN", intent: tObj.intent || requestPayload?.intent || "negative_feedback_escalation", created_at: tObj.created_at || approvalOut?.created_at || new Date().toISOString(), summary: tObj.summary || requestPayload?.summary || "" };
-  const esc = (v) => String(v ?? "").split("&").join("&amp;").split("<").join("&lt;").split(">").join("&gt;").split("\"").join("&quot;");
-  const w = window.open("", "_blank", "width=680,height=620,resizable=yes,scrollbars=yes");
-  if (!w) { alert("Ticket " + m.ticket_id + "\nStatus: " + m.status + "\nOrder: " + m.order_id + "\n" + m.summary); return; }
-  const rowsHtml = [["Ticket ID", m.ticket_id], ["Status", m.status], ["Order ID", m.order_id], ["Customer Email", m.customer_email], ["Approved By", m.approved_by_user], ["Intent", m.intent], ["Created At", m.created_at]].map(([k, v]) => "<tr><td class='l'>" + esc(k) + "</td><td>" + esc(v) + "</td></tr>").join("");
-  const doc = "<!doctype html><html><head><meta charset='utf-8'><title>Ticket - " + esc(m.ticket_id) + "</title><style>body{font-family:system-ui,sans-serif;margin:24px;background:#f8fafc;color:#0f172a}.card{background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:20px;max-width:620px}h1{margin:0 0 12px;font-size:1.25rem}table{width:100%;border-collapse:collapse;margin-bottom:16px}td{padding:6px 8px;border-bottom:1px solid #e2e8f0}td.l{font-weight:600;color:#475569;width:150px}pre{background:#f1f5f9;padding:12px;border-radius:6px;white-space:pre-wrap;word-break:break-word}</style></head><body><div class='card'><h1>Support Ticket Details (" + esc(m.ticket_id) + ")</h1><table>" + rowsHtml + "</table><div><strong>Summary</strong></div><pre>" + esc(m.summary) + "</pre></div>
-<script>
-window.maashSpeakResponse = function(text, langCode) {
-  try {
-    const cleanText = (text || "").toString().trim();
-    if (!cleanText) return;
-    const lang = langCode || "ta-IN";
-    if (!("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(cleanText);
-    const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
-    const prefix = lang.split("-")[0].toLowerCase();
-    const matched =
-      voices.find(v => (v.lang || "").toLowerCase() === lang.toLowerCase()) ||
-      voices.find(v => (v.lang || "").toLowerCase().startsWith(prefix + "-")) ||
-      voices.find(v => (v.lang || "").toLowerCase().startsWith("en-in")) ||
-      voices.find(v => (v.lang || "").toLowerCase().startsWith("en")) ||
-      null;
-    if (matched) {
-      utter.voice = matched;
-      utter.lang = matched.lang;
-    } else {
-      utter.lang = lang;
+    if (res.ok) {
+      const d = await res.json();
+      const rows = Array.isArray(d) ? d : (Array.isArray(d.tickets) ? d.tickets : []);
+      const found = rows.find((x) => x && (x.ticket_id === ticketId || x.id === ticketId));
+      if (found) tObj = { ...tObj, ...found };
     }
-    utter.rate = 0.98;
-    window.speechSynthesis.speak(utter);
-  } catch (e) {
-    console.warn("MAASH TTS fallback warning:", e);
+  } catch (_) {}
+  const m = {
+    ticket_id: tObj.ticket_id || ticketId,
+    order_id: tObj.order_id || approvalOut?.order_id || requestPayload?.order_id || "N/A",
+    customer_email: tObj.customer_email || requestPayload?.customer_email || "N/A",
+    approved_by_user: tObj.approved_by_user || requestPayload?.approved_by_user || "N/A",
+    status: tObj.status || approvalOut?.status || "OPEN",
+    intent: tObj.intent || requestPayload?.intent || "negative_feedback_escalation",
+    created_at: tObj.created_at || approvalOut?.created_at || new Date().toISOString(),
+    summary: tObj.summary || requestPayload?.summary || ""
+  };
+  const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+  }[char]));
+  const popup = window.open("", "_blank", "width=680,height=620,resizable=yes,scrollbars=yes");
+  if (!popup) {
+    alert("Ticket " + m.ticket_id + "\nStatus: " + m.status + "\nOrder: " + m.order_id + "\n" + m.summary);
+    return;
   }
+  const rowsHtml = [
+    ["Ticket ID", m.ticket_id], ["Status", m.status], ["Order ID", m.order_id],
+    ["Customer Email", m.customer_email], ["Approved By", m.approved_by_user],
+    ["Intent", m.intent], ["Created At", m.created_at]
+  ].map(([label, value]) => "<tr><th>" + esc(label) + "</th><td>" + esc(value) + "</td></tr>").join("");
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><title>MAASH Support Ticket</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body{font-family:system-ui,sans-serif;margin:24px;background:#f8fafc;color:#0f172a}.card{background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:20px;max-width:620px}h1{font-size:1.25rem}table{width:100%;border-collapse:collapse;margin-bottom:16px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #e2e8f0}th{color:#475569;width:150px}pre{background:#f1f5f9;padding:12px;border-radius:6px;white-space:pre-wrap;word-break:break-word}</style>
+    </head><body><main class="card"><h1>Support Ticket Details</h1><table>${rowsHtml}</table><h2>Summary</h2><pre>${esc(m.summary)}</pre></main></body></html>`;
+  popup.document.open();
+  popup.document.write(doc);
+  popup.document.close();
 };
 </script>
 
