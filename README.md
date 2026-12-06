@@ -40,6 +40,19 @@ The SQLite database and mock-order CSV are generated locally on first start;
 they are intentionally ignored by Git. Demo seed orders use reserved
 `example.com` addresses.
 
+## Deploy on the EPEACE stage URL (Cloud Run + stage proxy)
+
+The configured stage URL is `https://stage.epeace.in/maash/`. The service
+runs on Cloud Run in the configured Google Cloud project; Nginx on the stage host proxies only
+`/maash/` to that service. This avoids adding the Python/Gemini process to the
+small-memory stage VM. Store `GEMINI_API_KEY` in Secret Manager, never in the
+image or Git. Use a single region, minimum instances 0, and a small maximum
+instance count to control usage.
+
+This setup is intended for a short public prototype demo. Cloud Run and Gemini
+charges are subject to the project billing account; set budgets/alerts and
+review usage through December 31, 2026.
+
 ## Deploy a public judge demo (Render free)
 
 1. Create a Render account and choose **New > Blueprint**.
@@ -79,7 +92,8 @@ alerts enabled through **December 31, 2026**.
 - `data/policies_faqs.json` - demo policies/FAQ seed data.
 - `docs/MAASH-Prototype.pdf` - final prototype submission document.
 - `demo/` - compressed 120-second screen recording.
-- `render.yaml` - Render Blueprint for a temporary public demo.
+- `Dockerfile` / `.gcloudignore` - Cloud Run image and safe source-upload rules.
+- `render.yaml` - Render Blueprint alternative for a temporary public demo.
 
 Historical patch scripts, local databases/exports, credentials, and runtime
 logs are intentionally excluded from this public repository.

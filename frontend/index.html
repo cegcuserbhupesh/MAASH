@@ -21,7 +21,7 @@
 .maash-approval-status { font-size: 0.875rem; color: #065f46; font-weight: 500; }
 </style>
 <script>
-const API_BASE_URL = window.location.port === "16662" ? "http://127.0.0.1:16661" : "";
+const API_BASE_URL = window.location.pathname.startsWith("/maash") ? "/maash" : (window.location.port === "16662" ? "http://127.0.0.1:16661" : "");
 </script>
 <script>
 speechSynthesis.onvoiceschanged = () => {

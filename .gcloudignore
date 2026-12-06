@@ -1,0 +1,16 @@
+.gcloudignore
+.git
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.csv
+data/tickets.json
+demo/
+docs/
+console/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
