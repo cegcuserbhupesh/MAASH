@@ -1,0 +1,24 @@
+{
+  "version": "1.0",
+  "updated_at": "2026-12-05",
+  "policies": [
+    {
+      "id": "POL-DEL-02",
+      "title": "Delivery and Delay FAQ",
+      "category": "order_status",
+      "approved_passage": "Check live order status first. If delayed past ETA, share revised ETA clearly and offer a priority follow-up ticket only after employee confirmation."
+    },
+    {
+      "id": "POL-CLAR-01",
+      "title": "Code-Switch and Noise Clarification SOP",
+      "category": "clarification",
+      "approved_passage": "If background noise or code-switched phrasing makes order ID or intent unclear, ask a concise clarification in the speaker primary language rather than guessing."
+    },
+    {
+      "id": "POL-ESC-03",
+      "title": "Human-Approved Ticketing Policy",
+      "category": "ticketing",
+      "approved_passage": "Never create a support ticket automatically. Associate must review details and approve ticket creation before notifying the customer and support CC."
+    }
+  ]
+}

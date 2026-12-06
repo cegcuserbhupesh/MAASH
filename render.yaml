@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: maash-ai-agent
+    runtime: python
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: cd backend && uvicorn app:app --host 0.0.0.0 --port $PORT --proxy-headers
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GOOGLE_GENAI_USE_VERTEXAI
+        value: "false"
+      - key: MAASH_DEMO_MODE
+        value: "true"
+      - key: MAASH_TURN_LIMIT_PER_MINUTE
+        value: "8"
+      - key: MAASH_TURN_LIMIT_PER_HOUR
+        value: "40"
+      - key: MAASH_APPROVAL_LIMIT_PER_MINUTE
+        value: "4"
+      - key: MAASH_APPROVAL_LIMIT_PER_HOUR
+        value: "20"

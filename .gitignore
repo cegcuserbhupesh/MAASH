@@ -1,0 +1,23 @@
+# Secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Runtime state and mock-data exports
+*.db
+*.db-shm
+*.db-wal
+data/*.csv
+data/tickets.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

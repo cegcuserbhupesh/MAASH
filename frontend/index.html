@@ -1,0 +1,709 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>MAASH - Multilingual Frontline Voice Copilot</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 980px; margin: 20px auto; padding: 0 16px; background: #f1f5f9; }
+    .card { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+    button { padding: 8px 12px; border-radius: 6px; border: 1px solid #0f172a; background: #0f172a; color: #fff; cursor: pointer; margin-right: 6px; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; }
+    .log-box { max-height: 260px; overflow-y: auto; border: 1px solid #e2e8f0; padding: 10px; background: #f8fafc; }
+  </style>
+
+<style id="maash-escalation-style">
+.maash-escalation-box { border: 1px solid #d97706; background: #fffbeb; color: #1f2937; border-radius: 8px; padding: 12px 14px; margin-top: 10px; font-family: system-ui, sans-serif; }
+.maash-escalation-header { font-weight: 600; color: #92400e; margin-bottom: 6px; }
+.maash-escalation-audio { font-size: 0.9rem; color: #374151; margin-bottom: 8px; }
+.maash-escalation-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.maash-approve-btn { background: #b45309; color: #ffffff; border: none; border-radius: 6px; padding: 6px 12px; font-weight: 600; cursor: pointer; }
+.maash-approve-btn:hover { background: #92400e; }
+.maash-approval-status { font-size: 0.875rem; color: #065f46; font-weight: 500; }
+</style>
+<script>
+const API_BASE_URL = window.location.port === "16662" ? "http://127.0.0.1:16661" : "";
+</script>
+<script>
+speechSynthesis.onvoiceschanged = () => {
+  const voices = speechSynthesis.getVoices().map(v => `${v.name} [${v.lang}]`);
+  console.log("Available browser voices:", voices);
+};
+speechSynthesis.getVoices();
+</script>
+</head>
+<body>
+  <h2>MAASH Audio Voice Assistant</h2>
+  <div class="card">
+    <button onclick="requestPermissions()">Allow Mic, Speaker and Location</button>
+    <button onclick="startSpeechInput()">Speak Full Audio Input</button>
+    <button onclick="approveDraftTicket()">Approve Support Ticket Draft</button>
+    <a id="download-orders" href="/api/orders/download-csv" target="_blank" rel="noopener">Download mock_orders_export.csv</a>
+    <script>document.getElementById("download-orders").href = API_BASE_URL + "/api/orders/download-csv";</script>
+    <p id="perm-status">Permissions: Not requested yet</p>
+    <p id="audio-status">Audio Output: Ready | Conversation Language: Auto</p>
+    <label>Response / Conversation Language:
+      <select id="conv-lang" onchange="updateConvLang()">
+        <option value="auto">Auto Detect</option>
+        <option value="ta">Tamil (ta-IN)</option>
+        <option value="te">Telugu (te-IN)</option>
+        <option value="hi">Hindi (hi-IN)</option>
+        <option value="kn">Kannada (kn-IN)</option>
+        <option value="ml">Malayalam (ml-IN)</option>
+        <option value="en">English (en-IN)</option>
+      </select>
+    </label>
+    <label>Customer Email: <input id="cust-email" type="text" value="aarav.sharma@example.com" /></label>
+    <label>Model Override:
+      <select id="model-sel">
+        <option value="">Default (gemini-3.5-flash-lite)</option>
+        <option value="gemini-4-live">gemini-4-live</option>
+        <option value="gemini-4-live-translate">gemini-4-live-translate</option>
+      </select>
+    </label>
+    <br /><br />
+    <input id="transcript" type="text" style="width:72%;padding:8px;" value="Can you send me the my order status Ord 10001?" />
+    <button onclick="sendTurn()">Send Turn</button>
+  </div>
+
+  <div class="card">
+    <h3>Live Local Language Transcription Space (User + MAASH Agent Audio Responses)</h3>
+    <div id="transcript-log" class="log-box"></div>
+  </div>
+
+  <div class="card">
+    <h3>Draft Email and Support Ticket Status</h3>
+    <pre id="ticket-box">No negative feedback escalation drafted yet.</pre>
+  </div>
+
+  <div class="card" id="policies-box">Loading policies...</div>
+
+  <script>
+    let latestDraft = null;
+    let latestOrderId = null;
+    let activeSessionLang = null;
+
+    const LANG_TO_BCP47 = {
+      ta: "ta-IN",
+      te: "te-IN",
+      hi: "hi-IN",
+      kn: "kn-IN",
+      ml: "ml-IN",
+      en: "en-IN"
+    };
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+    }
+
+    function updateConvLang() {
+      const val = document.getElementById("conv-lang").value;
+      activeSessionLang = val === "auto" ? null : val;
+      document.getElementById("audio-status").textContent = "Audio Output: Ready | Conversation Language: " + (activeSessionLang || "Auto");
+    }
+
+    function detectBrowserLocale(text) {
+      if (activeSessionLang && LANG_TO_BCP47[activeSessionLang]) return LANG_TO_BCP47[activeSessionLang];
+      if (/[\u0B80-\u0BFF]/.test(text) || /\btamil\b/i.test(text)) return "ta-IN";
+      if (/[\u0C00-\u0C7F]/.test(text) || /\btelugu\b/i.test(text)) return "te-IN";
+      if (/[\u0900-\u097F]/.test(text) || /\bhindi\b/i.test(text)) return "hi-IN";
+      if (/[\u0C80-\u0CFF]/.test(text) || /\bkannada\b/i.test(text)) return "kn-IN";
+      if (/[\u0D00-\u0D7F]/.test(text) || /\bmalayalam\b/i.test(text)) return "ml-IN";
+      return "en-IN";
+    }
+
+    function appendTranscript(speaker, text) {
+      const box = document.getElementById("transcript-log");
+      const p = document.createElement("p");
+      p.textContent = speaker + ": " + text;
+      box.appendChild(p);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function requestPermissions() {
+      const msgs = [];
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach(t => t.stop());
+        msgs.push("Mic: granted");
+      } catch (e) { msgs.push("Mic: denied"); }
+
+      if ("speechSynthesis" in window) {
+        speakText("Audio output enabled", "en-IN", false);
+        msgs.push("Speaker: ready");
+      } else {
+        msgs.push("Speaker: unsupported");
+      }
+
+      if ("geolocation" in navigator) {
+        navigator.geolocation.getCurrentPosition(
+          pos => {
+            document.getElementById("perm-status").textContent = msgs.concat(["Location: " + pos.coords.latitude.toFixed(4) + ", " + pos.coords.longitude.toFixed(4)]).join(" | ");
+          },
+          () => {
+            document.getElementById("perm-status").textContent = msgs.concat(["Location: denied"]).join(" | ");
+          }
+        );
+      } else {
+        document.getElementById("perm-status").textContent = msgs.join(" | ");
+      }
+    }
+
+    function speakText(text, locale = "en-IN", recordInLog = true) {
+      if (!text) return;
+      if (recordInLog) {
+        appendTranscript("MAASH Agent Audio (" + locale + ")", text);
+      }
+      if (!("speechSynthesis" in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = (function(u){ u.lang = (window.__maashLang || 'ta-IN'); return u; })(new SpeechSynthesisUtterance(text));
+        utter.lang = locale;
+        utter.onstart = () => {
+          document.getElementById("audio-status").textContent = "Audio Output: Speaking (" + locale + ") | Conversation Language: " + (activeSessionLang || "Auto");
+        };
+        utter.onend = () => {
+          document.getElementById("audio-status").textContent = "Audio Output: Finished (" + locale + ") | Conversation Language: " + (activeSessionLang || "Auto");
+        };
+        utter.onerror = (ev) => {
+          document.getElementById("audio-status").textContent = "Audio Output: Error (" + ev.error + ") | Conversation Language: " + (activeSessionLang || "Auto");
+        };
+        window.speechSynthesis.speak(utter);
+      } catch (err) {
+        document.getElementById("audio-status").textContent = "Audio Output: Failed (" + err.message + ")";
+      }
+    }
+
+    function startSpeechInput() {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        alert("Browser SpeechRecognition not available; type or edit transcript and click Send Turn.");
+        return;
+      }
+      const rec = new SpeechRec();
+      rec.lang = detectBrowserLocale(document.getElementById("transcript").value || "");
+      rec.interimResults = false;
+      rec.continuous = false;
+      document.getElementById("audio-status").textContent = "Audio Input: Listening (" + rec.lang + ")... finish speaking before sending";
+      rec.onresult = (ev) => {
+        const spoken = (ev.results[0][0].transcript || "").trim();
+        if (!spoken) return;
+        document.getElementById("transcript").value = spoken;
+        sendTurn();
+      };
+      rec.onerror = () => {
+        document.getElementById("audio-status").textContent = "Audio Output: Ready | Conversation Language: " + (activeSessionLang || "Auto");
+      };
+      rec.onend = () => {
+        if (document.getElementById("audio-status").textContent.startsWith("Audio Input: Listening")) {
+          document.getElementById("audio-status").textContent = "Audio Output: Ready | Conversation Language: " + (activeSessionLang || "Auto");
+        }
+      };
+      rec.start();
+    }
+
+    async function sendTurn() {
+      const transcript = (document.getElementById("transcript").value || "").trim();
+      if (!transcript) {
+        document.getElementById("audio-status").textContent = "Audio Input: Empty transcript ignored";
+        return;
+      }
+      const customer_email = document.getElementById("cust-email").value;
+      const model_override = document.getElementById("model-sel").value || null;
+      if (/\btamil\b/i.test(transcript) && document.getElementById("conv-lang").value === "auto") {
+        activeSessionLang = "ta";
+      } else if (/\btelugu\b/i.test(transcript) && document.getElementById("conv-lang").value === "auto") {
+        activeSessionLang = "te";
+      } else if (/\bhindi\b/i.test(transcript) && document.getElementById("conv-lang").value === "auto") {
+        activeSessionLang = "hi";
+      } else if (/\bkannada\b/i.test(transcript) && document.getElementById("conv-lang").value === "auto") {
+        activeSessionLang = "kn";
+      } else if (/\bmalayalam\b/i.test(transcript) && document.getElementById("conv-lang").value === "auto") {
+        activeSessionLang = "ml";
+      }
+      appendTranscript("User Audio Transcript", transcript);
+
+      try {
+        const res = await fetch(API_BASE_URL + "/api/copilot/turn", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            transcript,
+            customer_email,
+            model_override,
+            preferred_language: activeSessionLang
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          const errMsg = data.detail || "Backend error";
+          appendTranscript("MAASH Agent", errMsg);
+          speakText(errMsg, "en-IN", false);
+          return;
+        }
+        const langs = (data.copilot && data.copilot.detected_languages) || [];
+        const responseLocale = (activeSessionLang && LANG_TO_BCP47[activeSessionLang]) || (langs.length && LANG_TO_BCP47[langs[0]]) || detectBrowserLocale(transcript);
+        const spoken = (data.copilot && data.copilot.spoken_response_local_lang) || "No Information available related to the users response";
+        appendTranscript("MAASH Agent", spoken);
+
+        latestOrderId = (data.copilot && data.copilot.extracted_order_id) || null;
+        if (data.ticket_result && data.ticket_result.status_message) {
+          document.getElementById("ticket-box").textContent = JSON.stringify(data.ticket_result, null, 2);
+          speakText(spoken + " " + data.ticket_result.status_message, responseLocale, true);
+        } else if (data.order_mutation) {
+          latestDraft = null;
+          const mutSummary = formatOrderMutationSummary(data.order_mutation);
+          const ticketBox = document.getElementById("ticket-box");
+          if (ticketBox) ticketBox.textContent = mutSummary;
+        } else if (data.escalation_draft) {
+          latestDraft = data.escalation_draft;
+          document.getElementById("ticket-box").textContent = data.escalation_draft.prompt_to_user + "\n\n" + data.escalation_draft.draft_email;
+appendInlineEscalationInTranscript(data.escalation_draft, responseLocale);
+          const draftPrompt = (data.escalation_draft.prompt_to_user || "").trim();
+          const audioText = draftPrompt && !spoken.includes(draftPrompt) ? `${spoken} ${draftPrompt}` : spoken;
+          speakText(audioText, responseLocale, true);
+        } else {
+          speakText(spoken, responseLocale, true);
+        }
+
+      if (data && data.order_mutation) {
+        const mutLine = formatOrderMutationSummary(data.order_mutation);
+        const transcriptEl = document.getElementById("transcript-box") || document.getElementById("chat-log") || document.getElementById("transcript");
+        if (transcriptEl && mutLine && !String(transcriptEl.textContent || "").includes(mutLine)) {
+          transcriptEl.textContent = (transcriptEl.textContent ? transcriptEl.textContent + "\n" : "") + mutLine;
+        }
+      }
+        if (!data.ticket_result?.status_message && !data.escalation_draft) {
+          latestDraft = null;
+          document.getElementById("ticket-box").textContent = "No matched order escalation draft for this turn.";
+        }
+      } catch (err) {
+        const msg = "Could not reach the MAASH service. Please retry in a moment.";
+        appendTranscript("MAASH Agent", msg);
+        speakText(msg, "en-IN", false);
+      }
+    }
+
+
+      function formatOrderMutationSummary(mut) {
+        if (!mut || typeof mut !== "object") return "";
+        const ord = mut.order || {};
+        const oid = ord.order_id || mut.order_id || "Order";
+        if (mut.action === "update_quantity") {
+          return `[Order Updated: ${oid}] Quantity -> ${ord.quantity ?? mut.quantity} | Status: ${ord.status ?? "N/A"} | Email: ${ord.customer_email ?? "N/A"}`;
+        }
+        if (mut.action === "update_email") {
+          return `[Order Updated: ${oid}] Contact Email -> ${ord.customer_email ?? mut.email} | Quantity: ${ord.quantity ?? "N/A"} | Status: ${ord.status ?? "N/A"}`;
+        }
+        if (mut.action === "mark_received") {
+          const closedList = Array.isArray(mut.closed_tickets) && mut.closed_tickets.length
+            ? ` | Auto-closed tickets: ${mut.closed_tickets.join(", ")}`
+            : "";
+          return `[Order Received: ${oid}] Status -> ${ord.status ?? "received"} | Updated ETA/Received Timestamp: ${ord.revised_eta ?? "N/A"}${closedList}`;
+        }
+        return `[Order Updated: ${oid}] Status: ${ord.status ?? "N/A"} | Qty: ${ord.quantity ?? "N/A"} | Email: ${ord.customer_email ?? "N/A"} | ETA: ${ord.revised_eta ?? "N/A"}`;
+      }
+
+    async function approveDraftTicket() {
+      const customer_email = document.getElementById("cust-email").value;
+      const summary = latestDraft ? latestDraft.draft_email : document.getElementById("transcript").value;
+      const res = await fetch(API_BASE_URL + "/api/tickets/approve", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          approved_by_user: customer_email,
+          customer_email,
+          intent: "negative_feedback_escalation",
+          summary,
+          order_id: latestOrderId
+        })
+      });
+      const out = await res.json();
+      document.getElementById("ticket-box").textContent = JSON.stringify(out, null, 2);
+      if (out.status_message) speakText(out.status_message, "en-IN", true);
+    }
+
+    fetch(API_BASE_URL + "/api/policies/html")
+      .then(r => r.text())
+      .then(html => { document.getElementById("policies-box").innerHTML = html; });
+  </script>
+
+<script>
+window.approveInlineTicket = async function(btnEl, payload) {
+  const statusEl = btnEl ? btnEl.parentElement.querySelector(".inline-ticket-status") : null;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.dataset.origText = btnEl.textContent;
+    btnEl.textContent = "Creating Ticket...";
+  }
+  if (statusEl) {
+    statusEl.textContent = "";
+  }
+  try {
+    const resp = await fetch("/api/tickets/approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        approved_by_user: payload.approved_by_user || payload.customer_email || "user@maash.local",
+        customer_email: payload.customer_email || "aarav.sharma@example.com",
+        intent: payload.intent || "negative_feedback_escalation",
+        summary: payload.summary || "Escalated via live chat transcript approval",
+        order_id: payload.order_id || null
+      })
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      throw new Error(data.detail || data.message || ("HTTP " + resp.status));
+    }
+    const tid = data.ticket_id || data.id || (data.ticket && data.ticket.ticket_id) || "TICKET-CREATED";
+    if (btnEl) {
+      btnEl.textContent = "Approved (" + tid + ")";
+    }
+    if (statusEl) {
+      statusEl.textContent = "Support Ticket Created: " + tid;
+    }
+    return data;
+  } catch (err) {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = btnEl.dataset.origText || "Approve & Create Ticket";
+    }
+    if (statusEl) {
+      statusEl.textContent = "Approval failed: " + err.message;
+    }
+    return null;
+  }
+};
+
+
+window.openTicketWindow = async function(ticketId, approvalOut, requestPayload) {
+  let tObj = (approvalOut && typeof approvalOut.ticket === "object" && approvalOut.ticket) ? approvalOut.ticket : {};
+  try {
+    const res = await fetch(API_BASE_URL + "/api/tickets");
+    if (res.ok) { const d = await res.json(); const rows = Array.isArray(d) ? d : (Array.isArray(d.tickets) ? d.tickets : []); const m = rows.find((x) => x && (x.ticket_id === ticketId || x.id === ticketId)); if (m) tObj = { ...tObj, ...m }; }
+  } catch (_) {}
+  const m = { ticket_id: tObj.ticket_id || ticketId, order_id: tObj.order_id || approvalOut?.order_id || requestPayload?.order_id || "N/A", customer_email: tObj.customer_email || requestPayload?.customer_email || "N/A", approved_by_user: tObj.approved_by_user || requestPayload?.approved_by_user || "N/A", status: tObj.status || approvalOut?.status || "OPEN", intent: tObj.intent || requestPayload?.intent || "negative_feedback_escalation", created_at: tObj.created_at || approvalOut?.created_at || new Date().toISOString(), summary: tObj.summary || requestPayload?.summary || "" };
+  const esc = (v) => String(v ?? "").split("&").join("&amp;").split("<").join("&lt;").split(">").join("&gt;").split("\"").join("&quot;");
+  const w = window.open("", "_blank", "width=680,height=620,resizable=yes,scrollbars=yes");
+  if (!w) { alert("Ticket " + m.ticket_id + "\nStatus: " + m.status + "\nOrder: " + m.order_id + "\n" + m.summary); return; }
+  const rowsHtml = [["Ticket ID", m.ticket_id], ["Status", m.status], ["Order ID", m.order_id], ["Customer Email", m.customer_email], ["Approved By", m.approved_by_user], ["Intent", m.intent], ["Created At", m.created_at]].map(([k, v]) => "<tr><td class='l'>" + esc(k) + "</td><td>" + esc(v) + "</td></tr>").join("");
+  const doc = "<!doctype html><html><head><meta charset='utf-8'><title>Ticket - " + esc(m.ticket_id) + "</title><style>body{font-family:system-ui,sans-serif;margin:24px;background:#f8fafc;color:#0f172a}.card{background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:20px;max-width:620px}h1{margin:0 0 12px;font-size:1.25rem}table{width:100%;border-collapse:collapse;margin-bottom:16px}td{padding:6px 8px;border-bottom:1px solid #e2e8f0}td.l{font-weight:600;color:#475569;width:150px}pre{background:#f1f5f9;padding:12px;border-radius:6px;white-space:pre-wrap;word-break:break-word}</style></head><body><div class='card'><h1>Support Ticket Details (" + esc(m.ticket_id) + ")</h1><table>" + rowsHtml + "</table><div><strong>Summary</strong></div><pre>" + esc(m.summary) + "</pre></div>
+<script>
+window.maashSpeakResponse = function(text, langCode) {
+  try {
+    const cleanText = (text || "").toString().trim();
+    if (!cleanText) return;
+    const lang = langCode || "ta-IN";
+    if (!("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(cleanText);
+    const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+    const prefix = lang.split("-")[0].toLowerCase();
+    const matched =
+      voices.find(v => (v.lang || "").toLowerCase() === lang.toLowerCase()) ||
+      voices.find(v => (v.lang || "").toLowerCase().startsWith(prefix + "-")) ||
+      voices.find(v => (v.lang || "").toLowerCase().startsWith("en-in")) ||
+      voices.find(v => (v.lang || "").toLowerCase().startsWith("en")) ||
+      null;
+    if (matched) {
+      utter.voice = matched;
+      utter.lang = matched.lang;
+    } else {
+      utter.lang = lang;
+    }
+    utter.rate = 0.98;
+    window.speechSynthesis.speak(utter);
+  } catch (e) {
+    console.warn("MAASH TTS fallback warning:", e);
+  }
+};
+</script>
+
+
+<script>
+(function() {
+  function pickVoice(langCode) {
+    const lang = (langCode || "ta-IN").trim();
+    const voices = (window.speechSynthesis && window.speechSynthesis.getVoices) ? window.speechSynthesis.getVoices() : [];
+    if (!voices.length) return null;
+    const lower = lang.toLowerCase();
+    const prefix = lower.split("-")[0];
+    return (
+      voices.find(v => (v.lang || "").toLowerCase() === lower) ||
+      voices.find(v => (v.lang || "").toLowerCase().startsWith(prefix + "-")) ||
+      voices.find(v => (v.lang || "").toLowerCase().includes(prefix)) ||
+      voices.find(v => (v.lang || "").toLowerCase().startsWith("en-in")) ||
+      voices.find(v => (v.lang || "").toLowerCase().startsWith("en")) ||
+      voices[0]
+    );
+  }
+
+  function showAudioStatus(text, langCode) {
+    const container =
+      document.querySelector("#transcriptionSpace, #transcriptSpace, .transcription-space, .live-transcription, #chatLog, #messages") ||
+      document.body;
+    if (!container) return;
+    const badge = document.createElement("div");
+    badge.className = "maash-agent-audio-line";
+    badge.style.margin = "4px 0 10px 0";
+    badge.style.fontSize = "0.92em";
+    badge.style.opacity = "0.9";
+    badge.textContent = "MAASH Agent Audio (" + (langCode || "ta-IN") + "): " + text;
+    container.appendChild(badge);
+    container.scrollTop = container.scrollHeight;
+  }
+
+  window.maashSpeakResponse = function(text, langCode) {
+    const cleanText = (text || "").toString().trim();
+    if (!cleanText) return;
+    const lang = (langCode || window.__maashLang || "ta-IN").trim();
+    showAudioStatus(cleanText, lang);
+    if (!("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(cleanText);
+      const voice = pickVoice(lang);
+      if (voice) {
+        utter.voice = voice;
+        utter.lang = voice.lang;
+      } else {
+        utter.lang = lang;
+      }
+      utter.rate = 0.98;
+      window.speechSynthesis.speak(utter);
+    } catch (err) {
+      console.warn("speechSynthesis error:", err);
+    }
+  };
+
+  // Wrap fetch so any JSON turn response containing copilot text triggers maashSpeakResponse automatically
+  if (!window.__maashFetchWrapped && typeof window.fetch === "function") {
+    window.__maashFetchWrapped = true;
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async function(...args) {
+      const resp = await origFetch(...args);
+      try {
+        const clone = resp.clone();
+        const ct = (clone.headers.get("content-type") || "").toLowerCase();
+        if (ct.includes("application/json")) {
+          const data = await clone.json();
+          const cop = data && data.copilot ? data.copilot : data;
+          const speakText = (cop && (cop.tts_text || cop.spoken_response_local_lang || cop.reply || cop.message)) || "";
+          const speakLang = (cop && (cop.detected_language || cop.language || cop.lang)) || window.__maashLang || "ta-IN";
+          if (speakText && typeof window.maashSpeakResponse === "function") {
+            setTimeout(() => window.maashSpeakResponse(speakText, speakLang), 50);
+          }
+        }
+      } catch (_e) {}
+      return resp;
+    };
+  }
+})();
+</script>
+
+
+<div id="maashTicketDraftActions" style="margin:10px 0;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+  <span style="font-weight:600;color:#0f172a;">Support Ticket Draft Action:</span>
+  <button id="maashApproveTicketBtn" type="button" onclick="window.maashTicketAction('approve')" style="padding:6px 14px;border-radius:6px;border:none;background:#16a34a;color:#fff;font-weight:600;cursor:pointer;">Approve &amp; CC User</button>
+  <button id="maashCancelTicketBtn" type="button" onclick="window.maashTicketAction('cancel')" style="padding:6px 14px;border-radius:6px;border:1px solid #dc2626;background:#fff;color:#dc2626;font-weight:600;cursor:pointer;">Cancel</button>
+  <span id="maashTicketActionStatus" style="font-size:0.9rem;color:#334155;"></span>
+</div>
+<script>
+window.maashTicketAction = async function(action) {
+  const statusEl = document.getElementById("maashTicketActionStatus");
+  const baseUrl = API_BASE_URL;
+  const endpoint = action === "approve" ? "/api/tickets/approve" : "/api/tickets/cancel";
+  try {
+    const resp = await fetch(baseUrl + endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: action, cc_user_email: true })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (statusEl) {
+      statusEl.textContent = action === "approve"
+        ? ("Ticket approved & CC sent: " + (data.ticket_id || "Created"))
+        : "Ticket draft cancelled.";
+    }
+  } catch (err) {
+    if (statusEl) statusEl.textContent = "Action error: " + err.message;
+  }
+};
+</script>
+
+</body>
+<script>
+window.__maashApprovalInFlight = window.__maashApprovalInFlight || new Set();
+window.__maashApprovedByKey = window.__maashApprovedByKey || new Map();
+window.setDraftApprovalControlsDisabled = function(scopeEl, disabled, labelOverride) {
+  const root = scopeEl || document;
+  const btns = root.querySelectorAll("button");
+  btns.forEach((b) => {
+    const txt = (b.textContent || "").toLowerCase();
+    const oc = (b.getAttribute("onclick") || "").toLowerCase();
+    const isApproveBtn = b.dataset.approvalBtn === "1" || oc.includes("approve") || txt.includes("approve");
+    if (!isApproveBtn) return;
+    b.disabled = Boolean(disabled);
+    if (labelOverride && b.dataset.keepViewTicket !== "1") {
+      b.textContent = labelOverride;
+    }
+  });
+};
+
+function appendInlineEscalationInTranscript(draft, responseLocale) {
+  const box = document.getElementById("transcript-log");
+  if (!box || !draft) return;
+
+  const entry = document.createElement("div");
+  entry.className = "inline-escalation-entry";
+  entry.style.cssText = "margin:8px 0;padding:10px 12px;border:1px solid #d97706;border-radius:8px;background:#fffbeb;";
+
+  const title = document.createElement("div");
+  title.style.cssText = "font-weight:600;margin-bottom:6px;";
+  const isTamil = (responseLocale || "").toLowerCase().startsWith("ta");
+  title.textContent = isTamil ? "ஆதரவு டிக்கெட் வரைவு (ஒப்புதல் தேவை)" : "Support Ticket Draft (Approval Required)";
+
+  const body = document.createElement("div");
+  body.style.cssText = "white-space:pre-wrap;font-size:0.92em;margin-bottom:8px;";
+  body.textContent = (draft.prompt_to_user || "") + (draft.draft_email ? "\n\n" + draft.draft_email : "");
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = isTamil ? "ஒப்புதல் & டிக்கெட் உருவாக்கு" : "Approve & Create Ticket";
+  btn.style.cssText = "padding:6px 12px;cursor:pointer;font-weight:600;";
+
+  const statusLine = document.createElement("div");
+  statusLine.className = "inline-ticket-status";
+  statusLine.style.cssText = "margin-top:8px;font-weight:600;color:#065f46;";
+
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    const origLabel = btn.textContent;
+    btn.textContent = isTamil ? "à®Ÿà®¿à®•à¯à®•à¯†à®Ÿà¯ à®‰à®°à¯à®µà®¾à®•à¯à®•à®ªà¯à®ªà®Ÿà¯à®•à®¿à®±à®¤à¯..." : "Creating Ticket...";
+    statusLine.textContent = "";
+
+    const emailInput = document.getElementById("cust-email") || document.getElementById("customer-email") || document.getElementById("customer_email");
+    const custEmail = (typeof customer_email !== "undefined" && customer_email)
+      ? customer_email
+      : ((emailInput && emailInput.value) ? emailInput.value.trim() : "user@maash.local");
+
+    const payload = {
+      approved_by_user: custEmail,
+      customer_email: draft.customer_email || custEmail,
+      intent: draft.intent || "negative_feedback_escalation",
+      summary: draft.draft_email || draft.summary || draft.prompt_to_user || "Escalated from live chat",
+      order_id: draft.order_id || null
+    };
+
+    try {
+      const resp = await fetch(API_BASE_URL + "/api/tickets/approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const out = await resp.json();
+      if (!resp.ok) {
+        throw new Error(out.detail || out.message || ("HTTP " + resp.status));
+      }
+      const tid = out.ticket_id || out.id || (out.ticket && out.ticket.ticket_id) || "CREATED";
+      const msg = out.status_message || ("Support ticket created: " + tid);
+      btn.disabled = false;
+      btn.textContent = "View Ticket";
+      btn.onclick = (ev) => { ev.preventDefault(); openTicketWindow(tid, out, payload); };
+      statusLine.textContent = msg;
+
+      const tBox = document.getElementById("ticket-box");
+      if (tBox) {
+        tBox.textContent = JSON.stringify(out, null, 2);
+      }
+      if (typeof speakText === "function") {
+        speakText(msg, responseLocale || "en-US", true);
+      }
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = origLabel;
+      statusLine.style.color = "#b91c1c";
+      statusLine.textContent = (isTamil ? "à®’à®ªà¯à®ªà¯à®¤à®²à¯ à®¤à¯‹à®²à¯à®µà®¿: " : "Approval failed: ") + err.message;
+    }
+  });
+
+  entry.appendChild(title);
+  entry.appendChild(body);
+  entry.appendChild(btn);
+  entry.appendChild(statusLine);
+  box.appendChild(entry);
+  box.scrollTop = box.scrollHeight;
+}
+
+</script>
+
+<script id="maash-escalation-script">
+(function () {
+  function escapeHtml(value) {
+    return String(value || "").replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+    }[char]));
+  }
+
+  function renderEscalationApproval(turnPayload, container) {
+    if (!turnPayload || typeof turnPayload !== "object") return;
+    const cop = turnPayload.copilot || turnPayload;
+    const negDetected = Boolean(cop.negative_feedback_detected);
+    const audioPrompt = cop.agent_audio_prompt || turnPayload.agent_audio_prompt || "";
+    const localReply = cop.spoken_response_local_lang || turnPayload.spoken_response_local_lang || "";
+    if (!negDetected && !audioPrompt.includes("I detected negative feedback")) return;
+    const host = container || document.getElementById("maash-escalation-approval-box") || document.body;
+    let box = document.getElementById("maash-escalation-approval-box");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "maash-escalation-approval-box";
+      box.className = "maash-escalation-box";
+      host.appendChild(box);
+    }
+    const orderId = cop.extracted_order_id || cop.order_id || "";
+    const email = turnPayload.customer_email || cop.customer_email || "aarav.sharma@example.com";
+    const lang = cop.preferred_language || (Array.isArray(cop.detected_languages) && cop.detected_languages[0]) || "en-IN";
+    box.innerHTML = `
+      <div class="maash-escalation-header">Inline Escalation Approval Required${orderId ? " (" + escapeHtml(orderId) + ")" : ""}</div>
+      ${localReply ? `<div class="maash-escalation-audio"><strong>Conversation Reply:</strong> ${escapeHtml(localReply)}</div>` : ""}
+      <div class="maash-escalation-audio"><strong>MAASH Agent Audio (${escapeHtml(lang)}):</strong> ${escapeHtml(localReply || audioPrompt)}</div>
+      <div class="maash-escalation-actions">
+        <button type="button" class="maash-approve-btn" id="maash-approve-escalation-btn">Approve &amp; Create Support Ticket</button>
+        <span class="maash-approval-status" id="maash-escalation-status-msg"></span>
+      </div>
+    `;
+    const btn = document.getElementById("maash-approve-escalation-btn");
+    const statusEl = document.getElementById("maash-escalation-status-msg");
+    if (btn) {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        if (statusEl) statusEl.textContent = "Submitting approval...";
+        const bodyPayload = {
+          approved_by_user: "MAASH demo user",
+          customer_email: email,
+          intent: "negative_feedback_escalation",
+          summary: localReply || audioPrompt || "Escalation approved by the customer.",
+          order_id: orderId || null,
+        };
+        try {
+          const resp = await fetch(API_BASE_URL + "/api/tickets/approve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(bodyPayload),
+          });
+          const data = await resp.json().catch(() => ({}));
+          const tkt = data.ticket_id || (data.ticket && data.ticket.ticket_id) || (data.copilot && data.copilot.ticket_id) || "Confirmed";
+          if (statusEl) statusEl.textContent = `Escalation approved (${tkt}).`;
+        } catch (err) {
+          btn.disabled = false;
+          if (statusEl) statusEl.textContent = "Approval request failed; check backend connection.";
+        }
+      };
+    }
+  }
+  window.renderMaashEscalationApproval = renderEscalationApproval;
+})();
+</script>
+
+</body>
+</html>
